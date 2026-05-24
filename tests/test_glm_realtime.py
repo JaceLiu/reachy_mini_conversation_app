@@ -369,7 +369,7 @@ async def test_glm_sanitizes_tool_specs_for_bigmodel(monkeypatch: pytest.MonkeyP
     dance_spec = next(spec for spec in tool_specs if spec["name"] == "dance")
     move_head_spec = next(spec for spec in tool_specs if spec["name"] == "move_head")
 
-    assert "required" not in dance_spec["parameters"]
+    assert dance_spec["parameters"]["required"] == []
     assert dance_spec["parameters"]["properties"]["move"]["description"]
     assert dance_spec["parameters"]["properties"]["repeat"]["description"]
     assert move_head_spec["parameters"]["properties"]["direction"]["description"]

@@ -262,10 +262,14 @@ class GlmRealtimeHandler(ConversationHandler):
                     if not str(child_schema.get("description") or "").strip():
                         child_schema["description"] = cls._default_property_description(child_name, child_schema)
                 required = sanitized.get("required")
-                if required is None or required == []:
-                    sanitized.pop("required", None)
+                if required is None:
+                    sanitized["required"] = []
                 elif isinstance(required, tuple):
                     sanitized["required"] = list(required)
+                elif isinstance(required, list):
+                    sanitized["required"] = required
+                else:
+                    sanitized["required"] = []
 
         if property_name and not str(sanitized.get("description") or "").strip():
             sanitized["description"] = cls._default_property_description(property_name, sanitized)
