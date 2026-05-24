@@ -796,6 +796,11 @@ class GlmRealtimeHandler(ConversationHandler):
             elif "input_audio_buffer.append" in msg and "QPS" in msg:
                 self._response_started_or_rejected_event.set()
                 logger.warning("GLM audio append rate-limited: %s", msg)
+            elif self.is_idle_tool_call and "API 调用参数有误" in msg:
+                self.is_idle_tool_call = False
+                self._response_started_or_rejected_event.set()
+                self._response_done_event.set()
+                logger.debug("GLM idle response rejected: %s", msg)
             else:
                 self._response_started_or_rejected_event.set()
                 logger.error("GLM realtime error: %s", msg)
@@ -939,29 +944,26 @@ class GlmRealtimeHandler(ConversationHandler):
         if self.connection is None:
             return
         self.is_idle_tool_call = True
+        idle_prompt = (
+            f"[Idle time update: {self.format_timestamp()} - No activity for {idle_duration:.1f}s] "
+            "This is an internal idle tick, not a user message. Prefer exactly one silent idle tool call. "
+            "If no movement is needed, call idle_do_nothing. Do not speak or emit text."
+        )
         await self.connection.send(
             self._json_dumps(
                 {
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "message",
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "input_text",
-                            "text": (
-                                f"[Idle time update: {self.format_timestamp()} - No activity for {idle_duration:.1f}s] "
-                                "You've been idle for a while. Feel free to get creative."
-                            ),
-                        }
-                    ],
-                },
+                    "type": "conversation.item.create",
+                    "item": {
+                        "type": "message",
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_text",
+                                "text": idle_prompt,
+                            }
+                        ],
+                    },
                 }
             )
         )
-        await self._safe_response_create(
-            response={
-                "instructions": "You MUST respond with function calls only - no speech or text.",
-                "tool_choice": "required",
-            }
-        )
+        await self._safe_response_create()

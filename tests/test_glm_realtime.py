@@ -268,7 +268,33 @@ async def test_glm_idle_signal_requires_function_only_response(monkeypatch: pyte
 
     assert connection.sent_messages[0]["type"] == "conversation.item.create"
     assert connection.sent_messages[1]["type"] == "response.create"
-    assert connection.sent_messages[1]["response"]["tool_choice"] == "required"
+    assert "response" not in connection.sent_messages[1]
+    idle_text = connection.sent_messages[0]["item"]["content"][0]["text"]
+    assert "Prefer exactly one silent idle tool call" in idle_text
+    assert "Do not speak or emit text." in idle_text
+
+
+@pytest.mark.asyncio
+async def test_glm_idle_parameter_error_is_suppressed_from_user_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Known idle-only GLM parameter errors should not surface as assistant-visible errors."""
+    handler = _make_handler(monkeypatch)
+    handler.is_idle_tool_call = True
+    handler._response_done_event.clear()
+    handler._response_started_or_rejected_event.clear()
+
+    await handler._handle_event(
+        {
+            "type": "error",
+            "error": {
+                "message": "API 调用参数有误，请检查文档。",
+            },
+        }
+    )
+
+    assert handler.is_idle_tool_call is False
+    assert handler._response_done_event.is_set()
+    assert handler._response_started_or_rejected_event.is_set()
+    assert handler.output_queue.empty()
 
 
 @pytest.mark.asyncio
