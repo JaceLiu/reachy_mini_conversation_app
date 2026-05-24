@@ -89,6 +89,7 @@ class GlmRealtimeHandler(ConversationHandler):
         self._pending_user_transcript_chunks: list[str] = []
         self._pending_assistant_transcript_chunks: list[str] = []
         self._pending_assistant_text_chunks: list[str] = []
+        self._last_assistant_message: str | None = None
         self._current_response_id: str | None = None
         self._reconnect_requested = False
         self._realtime_connect_headers: dict[str, str] = {}
@@ -121,6 +122,17 @@ class GlmRealtimeHandler(ConversationHandler):
     def _mark_activity(self, reason: str) -> None:
         self.last_activity_time = asyncio.get_event_loop().time()
         logger.debug("last activity time updated to %s (%s)", self.last_activity_time, reason)
+
+    async def _emit_assistant_message_once(self, content: str, source_event: str) -> None:
+        normalized = content.strip()
+        if not normalized:
+            return
+        if normalized == self._last_assistant_message:
+            logger.debug("Skipping duplicate assistant message from %s", source_event)
+            return
+        self._last_assistant_message = normalized
+        logger.info("GLM assistant reply (%s): %s", source_event, normalized)
+        await self.output_queue.put(AdditionalOutputs({"role": "assistant", "content": normalized}))
 
     def _sanitize_tool_result(self, tool_name: str, tool_result: dict[str, Any]) -> dict[str, Any]:
         if tool_name == "camera" and "b64_im" in tool_result:
@@ -683,6 +695,7 @@ class GlmRealtimeHandler(ConversationHandler):
             self._mark_activity("user_transcription_completed")
             self._server_speech_active = False
             self._cancel_local_speech_watchdog()
+            self._last_assistant_message = None
             logger.info("GLM event: conversation.item.input_audio_transcription.completed | transcript=%s", transcript)
             self.deps.movement_manager.set_listening(False)
             if transcript:
@@ -719,27 +732,26 @@ class GlmRealtimeHandler(ConversationHandler):
                     await self.output_queue.put((GLM_OUTPUT_SAMPLE_RATE, audio_array.reshape(1, -1)))
 
         elif self._event_matches(event_type, "response.audio.done", "response.output_audio.done"):
-            logger.info("GLM event: %s", event_type)
+            logger.debug("GLM event: %s", event_type)
             if self.deps.head_wobbler is not None:
                 self.deps.head_wobbler.request_reset_after_current_audio()
 
         elif self._event_matches(event_type, "response.audio_transcript.done", "response.output_audio_transcript.done"):
             transcript = str(self._event_value(event, "transcript", "") or "").strip()
             if transcript:
-                logger.info("GLM event: %s | transcript=%s", event_type, transcript)
-                await self.output_queue.put(AdditionalOutputs({"role": "assistant", "content": transcript}))
+                await self._emit_assistant_message_once(transcript, event_type)
 
         elif self._event_matches(event_type, "response.audio_transcript.delta", "response.output_audio_transcript.delta"):
             delta = str(self._event_value(event, "delta", "") or "")
             if delta:
                 self._pending_assistant_transcript_chunks.append(delta)
-                logger.info("GLM event: %s | delta=%s", event_type, delta if len(delta) < 120 else delta[:120] + "…")
+                logger.debug("GLM event: %s | delta=%s", event_type, delta if len(delta) < 120 else delta[:120] + "...")
 
         elif self._event_matches(event_type, "response.text.delta", "response.output_text.delta"):
             delta = str(self._event_value(event, "delta", "") or "")
             if delta:
                 self._pending_assistant_text_chunks.append(delta)
-                logger.info("GLM event: %s | delta=%s", event_type, delta if len(delta) < 120 else delta[:120] + "…")
+                logger.debug("GLM event: %s | delta=%s", event_type, delta if len(delta) < 120 else delta[:120] + "...")
 
         elif self._event_matches(event_type, "response.text.done", "response.output_text.done"):
             text = str(self._event_value(event, "text", "") or "").strip()
@@ -747,16 +759,15 @@ class GlmRealtimeHandler(ConversationHandler):
                 text = "".join(self._pending_assistant_text_chunks).strip()
             self._pending_assistant_text_chunks.clear()
             if text:
-                logger.info("GLM event: %s | text=%s", event_type, text)
-                await self.output_queue.put(AdditionalOutputs({"role": "assistant", "content": text}))
+                await self._emit_assistant_message_once(text, event_type)
 
         elif event_type == "response.output_item.added":
             item = self._event_value(event, "item")
-            logger.info("GLM event: response.output_item.added | item_type=%s", self._event_value(item, "type"))
+            logger.debug("GLM event: response.output_item.added | item_type=%s", self._event_value(item, "type"))
 
         elif event_type == "response.output_item.done":
             item = self._event_value(event, "item")
-            logger.info("GLM event: response.output_item.done | item_type=%s", self._event_value(item, "type"))
+            logger.debug("GLM event: response.output_item.done | item_type=%s", self._event_value(item, "type"))
 
         elif event_type == "response.function_call_arguments.done":
             await self._handle_tool_call(event)
