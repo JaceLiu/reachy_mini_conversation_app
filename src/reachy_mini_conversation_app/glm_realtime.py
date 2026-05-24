@@ -43,6 +43,7 @@ GLM_TRANSCRIPTION_MODEL: Final[str] = "glm-4-voice"
 GLM_LOCAL_SILENCE_RMS_THRESHOLD: Final[float] = 0.015
 GLM_LOCAL_SILENCE_TIMEOUT_SECONDS: Final[float] = 0.90
 GLM_LOCAL_SPEECH_WATCHDOG_INTERVAL_SECONDS: Final[float] = 0.10
+GLM_REQUIRED_PLACEHOLDER_FIELD: Final[str] = "__glm_required"
 
 
 class GlmRealtimeHandler(ConversationHandler):
@@ -128,6 +129,21 @@ class GlmRealtimeHandler(ConversationHandler):
             sanitized["image_attached"] = True
             return sanitized
         return tool_result
+
+    @staticmethod
+    def _strip_glm_placeholder_args(args_json_str: str | None) -> str:
+        try:
+            payload = json.loads(args_json_str or "{}")
+        except Exception:
+            return args_json_str or "{}"
+
+        if not isinstance(payload, dict):
+            return args_json_str or "{}"
+
+        if GLM_REQUIRED_PLACEHOLDER_FIELD in payload:
+            payload.pop(GLM_REQUIRED_PLACEHOLDER_FIELD, None)
+
+        return json.dumps(payload, ensure_ascii=False)
 
     @staticmethod
     def _event_value(event: Any, key: str, default: Any = None) -> Any:
@@ -270,6 +286,13 @@ class GlmRealtimeHandler(ConversationHandler):
                     sanitized["required"] = required
                 else:
                     sanitized["required"] = []
+
+                if not sanitized["required"]:
+                    properties[GLM_REQUIRED_PLACEHOLDER_FIELD] = {
+                        "type": "boolean",
+                        "description": "Internal placeholder required by the GLM tool schema. Always set this to true.",
+                    }
+                    sanitized["required"] = [GLM_REQUIRED_PLACEHOLDER_FIELD]
 
         if property_name and not str(sanitized.get("description") or "").strip():
             sanitized["description"] = cls._default_property_description(property_name, sanitized)
@@ -534,7 +557,7 @@ class GlmRealtimeHandler(ConversationHandler):
 
     async def _handle_tool_call(self, event: Any) -> None:
         tool_name = self._event_value(event, "name")
-        args_json_str = self._event_value(event, "arguments") or "{}"
+        args_json_str = self._strip_glm_placeholder_args(self._event_value(event, "arguments") or "{}")
         call_id = str(self._event_value(event, "call_id") or self._event_value(event, "id") or uuid.uuid4())
         if not isinstance(tool_name, str):
             return

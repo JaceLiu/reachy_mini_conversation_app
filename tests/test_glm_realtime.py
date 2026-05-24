@@ -369,9 +369,17 @@ async def test_glm_sanitizes_tool_specs_for_bigmodel(monkeypatch: pytest.MonkeyP
     dance_spec = next(spec for spec in tool_specs if spec["name"] == "dance")
     move_head_spec = next(spec for spec in tool_specs if spec["name"] == "move_head")
 
-    assert dance_spec["parameters"]["required"] == []
+    assert dance_spec["parameters"]["required"] == ["__glm_required"]
     assert dance_spec["parameters"]["properties"]["move"]["description"]
     assert dance_spec["parameters"]["properties"]["repeat"]["description"]
+    assert "__glm_required" in dance_spec["parameters"]["properties"]
     assert move_head_spec["parameters"]["properties"]["direction"]["description"]
     assert "description" not in dance_spec["parameters"]["properties"]
     assert "description" not in move_head_spec["parameters"]["properties"]
+
+
+@pytest.mark.asyncio
+async def test_glm_strips_placeholder_required_argument(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The GLM placeholder required field should not leak into tool execution args."""
+    handler = _make_handler(monkeypatch)
+    assert handler._strip_glm_placeholder_args('{"__glm_required": true, "x": 1}') == '{"x": 1}'
