@@ -1,5 +1,6 @@
 const OPENAI_BACKEND = "openai";
 const GEMINI_BACKEND = "gemini";
+const GLM_BACKEND = "glm";
 const HF_BACKEND = "huggingface";
 const DEFAULT_BACKEND = HF_BACKEND;
 const HF_DEFAULT_HOST = "localhost";
@@ -31,6 +32,19 @@ const BACKEND_META = {
     requiredCredentialsCopy: "Gemini Live requires your own GEMINI_API_KEY before you can switch.",
     note: "OpenAI Realtime requires OPENAI_API_KEY. Gemini Live needs GEMINI_API_KEY.",
   },
+  [GLM_BACKEND]: {
+    label: "GLM Realtime",
+    formTitle: "Connect GLM Realtime",
+    inputLabel: "ZAI_API_KEY",
+    placeholder: "zai-...",
+    saveButton: "Save key",
+    changeButton: "Change GLM key",
+    readyTitle: "GLM Realtime ready",
+    readyCopy: "GLM Realtime is configured. Your saved ZAI key is ready to use.",
+    formCopy: "Paste your ZAI_API_KEY once and we will store it locally for the headless conversation loop.",
+    requiredCredentialsCopy: "GLM Realtime requires your own ZAI_API_KEY before you can switch.",
+    note: "GLM Realtime requires ZAI_API_KEY.",
+  },
   [HF_BACKEND]: {
     label: "Hugging Face",
     formTitle: "Configure Hugging Face",
@@ -48,6 +62,7 @@ const BACKEND_META = {
 
 function backendHasCredentials(status, backend) {
   if (backend === GEMINI_BACKEND) return !!status.has_gemini_key;
+  if (backend === GLM_BACKEND) return !!status.has_glm_key;
   if (backend === HF_BACKEND) return !!(status.has_hf_connection ?? (status.has_hf_session_url || status.has_hf_ws_url));
   return !!status.has_openai_key;
 }
@@ -63,6 +78,11 @@ function backendCanProceed(status, backend) {
       ? !!status.can_proceed_with_hf
       : backendHasCredentials(status, backend);
   }
+  if (backend === GLM_BACKEND) {
+    return status.can_proceed_with_glm !== undefined
+      ? !!status.can_proceed_with_glm
+      : backendHasCredentials(status, backend);
+  }
   return status.can_proceed_with_openai !== undefined
     ? !!status.can_proceed_with_openai
     : backendHasCredentials(status, backend);
@@ -75,6 +95,7 @@ function backendMeta(backend) {
 function formatBackendNote(text) {
   return text
     .replace("GEMINI_API_KEY", "<code>GEMINI_API_KEY</code>")
+    .replace("ZAI_API_KEY", "<code>ZAI_API_KEY</code>")
     .replace("HF_REALTIME_WS_URL", "<code>HF_REALTIME_WS_URL</code>");
 }
 
@@ -385,7 +406,7 @@ async function init() {
   }
 
   function setSelectedBackend(backend) {
-    selectedBackend = [OPENAI_BACKEND, GEMINI_BACKEND, HF_BACKEND].includes(backend)
+    selectedBackend = [OPENAI_BACKEND, GEMINI_BACKEND, GLM_BACKEND, HF_BACKEND].includes(backend)
       ? backend
       : DEFAULT_BACKEND;
     backendInputs.forEach((radio) => {
@@ -404,7 +425,7 @@ async function init() {
     const canProceedWithSelectedBackend = backendCanProceed(status, selectedBackend);
     const selectedMatchesPersisted = selectedBackend === persistedBackend;
     const selectedMatchesActive = selectedBackend === activeBackend;
-    const usesApiKeyForm = selectedBackend === OPENAI_BACKEND || selectedBackend === GEMINI_BACKEND;
+    const usesApiKeyForm = selectedBackend === OPENAI_BACKEND || selectedBackend === GEMINI_BACKEND || selectedBackend === GLM_BACKEND;
     const usesHFForm = selectedBackend === HF_BACKEND;
     const supportsForm = usesApiKeyForm || usesHFForm;
 
@@ -468,6 +489,7 @@ async function init() {
     has_key: false,
     has_openai_key: false,
     has_gemini_key: false,
+    has_glm_key: false,
     has_hf_session_url: true,
     has_hf_ws_url: false,
     has_hf_connection: true,
@@ -477,6 +499,7 @@ async function init() {
     can_proceed: true,
     can_proceed_with_openai: false,
     can_proceed_with_gemini: false,
+    can_proceed_with_glm: false,
     can_proceed_with_hf: true,
     requires_restart: false,
   };
@@ -595,7 +618,10 @@ async function init() {
       input.classList.add("error");
       return;
     }
-    setStatusMessage(statusEl, selectedBackend === GEMINI_BACKEND ? "Saving token..." : "Validating API key...");
+    setStatusMessage(
+      statusEl,
+      selectedBackend === GEMINI_BACKEND ? "Saving token..." : selectedBackend === GLM_BACKEND ? "Saving GLM key..." : "Validating API key...",
+    );
     input.classList.remove("error");
     try {
       if (selectedBackend === OPENAI_BACKEND) {
@@ -607,7 +633,11 @@ async function init() {
         }
         setStatusMessage(statusEl, "Key valid! Saving...", "ok");
       } else {
-        setStatusMessage(statusEl, "Saving Gemini token...", "ok");
+        setStatusMessage(
+          statusEl,
+          selectedBackend === GEMINI_BACKEND ? "Saving Gemini token..." : "Saving GLM key...",
+          "ok",
+        );
       }
       await saveBackendConfig(selectedBackend, { key });
       setStatusMessage(statusEl, "Saved. Reloading…", "ok");
@@ -621,6 +651,8 @@ async function init() {
           statusEl,
           selectedBackend === GEMINI_BACKEND
             ? "Failed to save Gemini token. Please try again."
+            : selectedBackend === GLM_BACKEND
+              ? "Failed to save GLM key. Please try again."
             : "Failed to validate/save key. Please try again.",
           "error",
         );

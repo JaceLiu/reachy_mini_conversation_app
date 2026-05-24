@@ -26,8 +26,10 @@ from reachy_mini.media.media_manager import MediaBackend
 from reachy_mini_conversation_app.config import (
     HF_BACKEND,
     GEMINI_BACKEND,
+    GLM_BACKEND,
     LOCKED_PROFILE,
     OPENAI_BACKEND,
+    ZAI_API_KEY_ENV,
     HF_REALTIME_WS_URL_ENV,
     HF_LOCAL_CONNECTION_MODE,
     HF_DEPLOYED_CONNECTION_MODE,
@@ -173,6 +175,8 @@ class LocalStream:
         """Return whether the requested backend has its required credential."""
         if backend == GEMINI_BACKEND:
             return self._has_key(config.GEMINI_API_KEY)
+        if backend == GLM_BACKEND:
+            return self._has_key(config.ZAI_API_KEY)
         if backend == HF_BACKEND:
             return has_hf_realtime_target()
         return self._has_key(config.OPENAI_API_KEY)
@@ -182,6 +186,8 @@ class LocalStream:
         """Return the env var users need for a backend, if any."""
         if backend == GEMINI_BACKEND:
             return "GEMINI_API_KEY"
+        if backend == GLM_BACKEND:
+            return ZAI_API_KEY_ENV
         if backend == HF_BACKEND:
             return HF_REALTIME_WS_URL_ENV
         return "OPENAI_API_KEY"
@@ -283,6 +289,10 @@ class LocalStream:
         """Persist GEMINI_API_KEY to environment and instance `.env`."""
         self._persist_env_value("GEMINI_API_KEY", key)
 
+    def _persist_zai_api_key(self, key: str) -> None:
+        """Persist ZAI_API_KEY to environment and instance `.env`."""
+        self._persist_env_value(ZAI_API_KEY_ENV, key)
+
     def _persist_backend_choice(self, backend: str) -> None:
         """Persist the selected backend without clobbering explicit model overrides."""
         current_backend = get_backend_choice()
@@ -370,6 +380,7 @@ class LocalStream:
             active_backend = self._active_backend()
             has_openai_key = self._has_required_key(OPENAI_BACKEND)
             has_gemini_key = self._has_required_key(GEMINI_BACKEND)
+            has_glm_key = self._has_required_key(GLM_BACKEND)
             hf_session_url = get_hf_session_url()
             hf_ws_url = get_hf_direct_ws_url()
             hf_direct_host, hf_direct_port = parse_hf_direct_target(hf_ws_url)
@@ -380,6 +391,7 @@ class LocalStream:
             has_hf_connection = hf_connection_selection.has_target
             can_proceed_with_openai = has_openai_key
             can_proceed_with_gemini = has_gemini_key
+            can_proceed_with_glm = has_glm_key
             can_proceed_with_hf = has_hf_connection
             can_proceed = self._has_required_key(active_backend)
             requires_restart = backend_provider != active_backend
@@ -389,6 +401,7 @@ class LocalStream:
                 "has_key": can_proceed,
                 "has_openai_key": has_openai_key,
                 "has_gemini_key": has_gemini_key,
+                "has_glm_key": has_glm_key,
                 "has_hf_session_url": has_hf_session_url,
                 "has_hf_ws_url": has_hf_ws_url,
                 "has_hf_connection": has_hf_connection,
@@ -398,6 +411,7 @@ class LocalStream:
                 "can_proceed": can_proceed,
                 "can_proceed_with_openai": can_proceed_with_openai,
                 "can_proceed_with_gemini": can_proceed_with_gemini,
+                "can_proceed_with_glm": can_proceed_with_glm,
                 "can_proceed_with_hf": can_proceed_with_hf,
                 "requires_restart": requires_restart,
             }
@@ -439,17 +453,21 @@ class LocalStream:
         @self._settings_app.post("/backend_config")
         def _set_backend(payload: BackendPayload) -> JSONResponse:
             backend = payload.backend.strip().lower()
-            if backend not in {OPENAI_BACKEND, GEMINI_BACKEND, HF_BACKEND}:
+            if backend not in {OPENAI_BACKEND, GEMINI_BACKEND, GLM_BACKEND, HF_BACKEND}:
                 return JSONResponse({"ok": False, "error": "invalid_backend"}, status_code=400)
 
             api_key = (payload.api_key or "").strip()
             if backend == GEMINI_BACKEND and not api_key and not self._has_required_key(GEMINI_BACKEND):
+                return JSONResponse({"ok": False, "error": "empty_key"}, status_code=400)
+            if backend == GLM_BACKEND and not api_key and not self._has_required_key(GLM_BACKEND):
                 return JSONResponse({"ok": False, "error": "empty_key"}, status_code=400)
 
             if backend == OPENAI_BACKEND and api_key:
                 self._persist_api_key(api_key)
             if backend == GEMINI_BACKEND and api_key:
                 self._persist_gemini_api_key(api_key)
+            if backend == GLM_BACKEND and api_key:
+                self._persist_zai_api_key(api_key)
             if backend == HF_BACKEND:
                 hf_selection = get_hf_connection_selection()
                 hf_mode = (payload.hf_mode or hf_selection.mode).strip().lower()
@@ -649,7 +667,13 @@ class LocalStream:
                 audio.clear_output_buffer()
             elif hasattr(audio, "clear_player") and callable(audio.clear_player):
                 audio.clear_player()
-        self.handler.output_queue = asyncio.Queue()
+        output_queue = getattr(self.handler, "output_queue", None)
+        if isinstance(output_queue, asyncio.Queue):
+            while not output_queue.empty():
+                try:
+                    output_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
     async def record_loop(self) -> None:
         """Read mic frames from the recorder and forward them to the handler."""

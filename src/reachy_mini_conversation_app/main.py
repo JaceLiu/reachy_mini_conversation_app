@@ -49,6 +49,7 @@ def run(
     from reachy_mini_conversation_app.config import (
         HF_BACKEND,
         GEMINI_BACKEND,
+        GLM_BACKEND,
         OPENAI_BACKEND,
         HF_LOCAL_CONNECTION_MODE,
         config,
@@ -176,7 +177,20 @@ def run(
     )
     logger.debug(f"Chatbot avatar images: {chatbot.avatar_images}")
 
-    if is_gemini_model():
+    if config.BACKEND_PROVIDER == GLM_BACKEND:
+        from reachy_mini_conversation_app.glm_realtime import GlmRealtimeHandler
+
+        logger.info(
+            "Using %s via GLM realtime handler (GLM Realtime API)",
+            get_backend_label(config.BACKEND_PROVIDER),
+        )
+        handler = GlmRealtimeHandler(
+            deps,
+            gradio_mode=args.gradio,
+            instance_path=instance_path,
+            startup_voice=startup_settings.voice,
+        )
+    elif is_gemini_model():
         from reachy_mini_conversation_app.gemini_live import GeminiLiveHandler
 
         logger.info(
@@ -232,12 +246,18 @@ def run(
         personality_ui.create_components()
         additional_inputs: list[Any] = [chatbot, *personality_ui.additional_inputs_ordered()]
 
-        if config.BACKEND_PROVIDER in {OPENAI_BACKEND, GEMINI_BACKEND}:
+        if config.BACKEND_PROVIDER in {OPENAI_BACKEND, GEMINI_BACKEND, GLM_BACKEND}:
             uses_gemini_backend = is_gemini_model()
             api_key_textbox = gr.Textbox(
-                label="GEMINI_API_KEY" if uses_gemini_backend else "OPENAI API Key",
+                label="GEMINI_API_KEY" if uses_gemini_backend else ("ZAI_API_KEY" if config.BACKEND_PROVIDER == GLM_BACKEND else "OPENAI API Key"),
                 type="password",
-                value=(os.getenv("GEMINI_API_KEY") if uses_gemini_backend else os.getenv("OPENAI_API_KEY"))
+                value=(
+                    os.getenv("GEMINI_API_KEY")
+                    if uses_gemini_backend
+                    else (os.getenv("ZAI_API_KEY") or os.getenv("ZHIPUAI_API_KEY"))
+                    if config.BACKEND_PROVIDER == GLM_BACKEND
+                    else os.getenv("OPENAI_API_KEY")
+                )
                 if not get_space()
                 else "",
             )

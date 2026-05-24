@@ -15,7 +15,7 @@ from numpy.typing import NDArray
 from fastapi.testclient import TestClient
 
 from reachy_mini.media.media_manager import MediaBackend
-from reachy_mini_conversation_app.config import GEMINI_AVAILABLE_VOICES, config
+from reachy_mini_conversation_app.config import GEMINI_AVAILABLE_VOICES, GLM_AVAILABLE_VOICES, config
 from reachy_mini_conversation_app.console import LOCAL_PLAYER_BACKEND, LocalStream
 from reachy_mini_conversation_app.startup_settings import (
     StartupSettings,
@@ -27,6 +27,9 @@ from reachy_mini_conversation_app.headless_personality_ui import mount_personali
 def test_clear_audio_queue_prefers_clear_player_when_available() -> None:
     """Local GStreamer audio should use the lower-level player flush when available."""
     handler = MagicMock()
+    handler.output_queue = asyncio.Queue()
+    original_queue = handler.output_queue
+    handler.output_queue.put_nowait("stale")
     audio = SimpleNamespace(
         clear_player=MagicMock(),
         clear_output_buffer=MagicMock(),
@@ -38,13 +41,16 @@ def test_clear_audio_queue_prefers_clear_player_when_available() -> None:
 
     audio.clear_player.assert_called_once()
     audio.clear_output_buffer.assert_not_called()
-    assert isinstance(handler.output_queue, asyncio.Queue)
+    assert handler.output_queue is original_queue
     assert handler.output_queue.empty()
 
 
 def test_clear_audio_queue_uses_output_buffer_for_webrtc() -> None:
     """WebRTC audio should flush queued playback via the output buffer API."""
     handler = MagicMock()
+    handler.output_queue = asyncio.Queue()
+    original_queue = handler.output_queue
+    handler.output_queue.put_nowait("stale")
     audio = SimpleNamespace(
         clear_player=MagicMock(),
         clear_output_buffer=MagicMock(),
@@ -56,13 +62,16 @@ def test_clear_audio_queue_uses_output_buffer_for_webrtc() -> None:
 
     audio.clear_output_buffer.assert_called_once()
     audio.clear_player.assert_not_called()
-    assert isinstance(handler.output_queue, asyncio.Queue)
+    assert handler.output_queue is original_queue
     assert handler.output_queue.empty()
 
 
 def test_clear_audio_queue_falls_back_when_backend_is_unknown() -> None:
     """Unknown backends should still best-effort flush pending playback."""
     handler = MagicMock()
+    handler.output_queue = asyncio.Queue()
+    original_queue = handler.output_queue
+    handler.output_queue.put_nowait("stale")
     audio = SimpleNamespace(clear_output_buffer=MagicMock())
     robot = SimpleNamespace(media=SimpleNamespace(audio=audio, backend=None))
     stream = LocalStream(handler, robot)
@@ -70,7 +79,7 @@ def test_clear_audio_queue_falls_back_when_backend_is_unknown() -> None:
     stream.clear_audio_queue()
 
     audio.clear_output_buffer.assert_called_once()
-    assert isinstance(handler.output_queue, asyncio.Queue)
+    assert handler.output_queue is original_queue
     assert handler.output_queue.empty()
 
 
@@ -176,6 +185,55 @@ def test_backend_config_persists_gemini_selection_and_status(
     assert "BACKEND_PROVIDER=gemini" in env_text
     assert "MODEL_NAME=gemini-3.1-flash-live-preview" in env_text
     assert "GEMINI_API_KEY=gem-test-token" in env_text
+
+
+def test_backend_config_persists_glm_selection_and_status(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Settings API should persist GLM backend choice and ZAI key."""
+    monkeypatch.setattr(config, "BACKEND_PROVIDER", "openai")
+    monkeypatch.setattr(config, "MODEL_NAME", "gpt-realtime-2")
+    monkeypatch.setattr(config, "OPENAI_API_KEY", None)
+    monkeypatch.setattr(config, "ZAI_API_KEY", None)
+    monkeypatch.setenv("BACKEND_PROVIDER", "openai")
+    monkeypatch.setenv("MODEL_NAME", "gpt-realtime-2")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ZAI_API_KEY", raising=False)
+    monkeypatch.delenv("ZHIPUAI_API_KEY", raising=False)
+
+    app = FastAPI()
+    robot = SimpleNamespace(media=SimpleNamespace(audio=None, backend=None))
+    stream = LocalStream(MagicMock(), robot, settings_app=app, instance_path=str(tmp_path))
+    stream._init_settings_ui_if_needed()
+
+    client = TestClient(app)
+    response = client.post(
+        "/backend_config",
+        json={"backend": "glm", "api_key": "zai-test-token"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["backend_provider"] == "glm"
+    assert data["active_backend"] == "openai"
+    assert data["has_glm_key"] is True
+    assert data["can_proceed"] is False
+    assert data["can_proceed_with_glm"] is True
+    assert data["requires_restart"] is True
+
+    status = client.get("/status")
+    assert status.status_code == 200
+    status_data = status.json()
+    assert status_data["backend_provider"] == "glm"
+    assert status_data["has_glm_key"] is True
+    assert status_data["can_proceed_with_glm"] is True
+
+    env_text = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "BACKEND_PROVIDER=glm" in env_text
+    assert "MODEL_NAME=glm-realtime-flash" in env_text
+    assert "ZAI_API_KEY=zai-test-token" in env_text
 
 
 def test_backend_config_preserves_explicit_model_override_when_saving_key(
@@ -445,6 +503,24 @@ def test_headless_personality_routes_return_gemini_voices_when_backend_selected(
 
     assert response.status_code == 200
     assert response.json() == GEMINI_AVAILABLE_VOICES
+
+
+def test_headless_personality_routes_return_glm_voices_when_backend_selected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Headless personality UI should expose GLM voices when GLM is selected."""
+    monkeypatch.setattr(config, "BACKEND_PROVIDER", "glm")
+    monkeypatch.setattr(config, "MODEL_NAME", "glm-realtime-flash")
+
+    app = FastAPI()
+    handler = MagicMock()
+    mount_personality_routes(app, handler, lambda: None)
+
+    client = TestClient(app)
+    response = client.get("/voices")
+
+    assert response.status_code == 200
+    assert response.json() == GLM_AVAILABLE_VOICES
 
 
 def test_headless_personality_routes_load_builtin_default_tools() -> None:

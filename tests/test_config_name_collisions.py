@@ -67,6 +67,7 @@ def test_backend_provider_defaults_to_hf_when_unset() -> None:
     assert config_mod._normalize_backend_provider("", None) == config_mod.HF_BACKEND
     assert config_mod._normalize_backend_provider(None, "gpt-realtime-2") == config_mod.HF_BACKEND
     assert config_mod._normalize_backend_provider(None, "gemini-3.1-flash-live-preview") == config_mod.GEMINI_BACKEND
+    assert config_mod._normalize_backend_provider(None, "glm-realtime-flash") == config_mod.HF_BACKEND
 
 
 def test_backend_provider_rejects_explicit_unknown_backend() -> None:
@@ -79,6 +80,34 @@ def test_huggingface_backend_does_not_resolve_model_name() -> None:
     """Hugging Face should rely on the server's model selection."""
     assert config_mod._resolve_model_name(config_mod.HF_BACKEND, None) == ""
     assert config_mod._resolve_model_name(config_mod.HF_BACKEND, "gpt-realtime-2") == ""
+
+
+def test_glm_backend_uses_default_model_and_voice() -> None:
+    """GLM should expose its curated default model and voice."""
+    assert config_mod.get_model_name_for_backend(config_mod.GLM_BACKEND) == "glm-realtime-flash"
+    assert config_mod.get_default_voice_for_backend(config_mod.GLM_BACKEND) == "tongtong"
+
+
+def test_glm_model_name_only_applies_when_backend_is_explicit() -> None:
+    """MODEL_NAME=glm-* should not silently switch backends without BACKEND_PROVIDER=glm."""
+    assert config_mod._normalize_backend_provider(None, "glm-realtime-air") == config_mod.HF_BACKEND
+    assert config_mod._resolve_model_name(config_mod.HF_BACKEND, "glm-realtime-air") == ""
+    assert config_mod._normalize_backend_provider(config_mod.GLM_BACKEND, "glm-realtime-air") == config_mod.GLM_BACKEND
+    assert config_mod._resolve_model_name(config_mod.GLM_BACKEND, "glm-realtime-air") == "glm-realtime-air"
+
+
+def test_refresh_runtime_config_reloads_zai_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runtime refresh should pick up the preferred GLM key and the legacy fallback."""
+    monkeypatch.setenv(config_mod.ZAI_API_KEY_ENV, "zai-primary")
+    monkeypatch.setenv(config_mod.LEGACY_ZHIPU_API_KEY_ENV, "zhipu-legacy")
+    monkeypatch.setattr(config_mod.config, "ZAI_API_KEY", None)
+
+    config_mod.refresh_runtime_config_from_env()
+    assert config_mod.config.ZAI_API_KEY == "zai-primary"
+
+    monkeypatch.delenv(config_mod.ZAI_API_KEY_ENV, raising=False)
+    config_mod.refresh_runtime_config_from_env()
+    assert config_mod.config.ZAI_API_KEY == "zhipu-legacy"
 
 
 def test_hf_default_session_url_uses_stable_space_proxy() -> None:

@@ -16,7 +16,7 @@ from reachy_mini import ReachyMini
 from reachy_mini_conversation_app.config import DEFAULT_PROFILES_DIRECTORY as DEFAULT_PROFILES_PATH  # noqa: F401
 
 # Import config to ensure .env is loaded before reading REACHY_MINI_CUSTOM_PROFILE
-from reachy_mini_conversation_app.config import config  # noqa: F401
+from reachy_mini_conversation_app.config import GLM_BACKEND, config  # noqa: F401
 from reachy_mini_conversation_app.tools.tool_constants import SystemTool
 
 
@@ -287,6 +287,8 @@ def get_active_tool_specs(deps: ToolDependencies) -> list[Dict[str, Any]]:
     exclusion_list: list[str] = []
     if not (deps.camera_worker and deps.camera_worker.head_tracker):
         exclusion_list.append("head_tracking")
+    if config.BACKEND_PROVIDER == GLM_BACKEND and deps.vision_processor is None:
+        exclusion_list.append("camera")
     return get_tool_specs(exclusion_list)
 
 

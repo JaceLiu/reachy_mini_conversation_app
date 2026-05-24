@@ -85,12 +85,26 @@ GEMINI_AVAILABLE_VOICES: list[str] = [
     "Zephyr",
 ]
 
+# Voices supported by the GLM Realtime API.
+GLM_AVAILABLE_VOICES: list[str] = [
+    "xiaochen",
+    "tongtong",
+    "female-tianmei",
+    "female-shaonv",
+    "male-qn-daxuesheng",
+    "male-qn-jingying",
+    "lovely_girl",
+]
+
 OPENAI_BACKEND = "openai"
 GEMINI_BACKEND = "gemini"
+GLM_BACKEND = "glm"
 HF_BACKEND = "huggingface"
 DEFAULT_BACKEND_PROVIDER = HF_BACKEND
 HF_REALTIME_CONNECTION_MODE_ENV = "HF_REALTIME_CONNECTION_MODE"
 HF_REALTIME_WS_URL_ENV = "HF_REALTIME_WS_URL"
+ZAI_API_KEY_ENV = "ZAI_API_KEY"
+LEGACY_ZHIPU_API_KEY_ENV = "ZHIPUAI_API_KEY"
 HF_LOCAL_CONNECTION_MODE = "local"
 HF_DEPLOYED_CONNECTION_MODE = "deployed"
 HF_REALTIME_SESSION_PROXY_URL = "https://pollen-robotics-reachy-mini-realtime-url.hf.space/session"
@@ -115,16 +129,19 @@ HF_DEFAULTS = HFBackendDefaults()
 DEFAULT_MODEL_NAME_BY_BACKEND = {
     OPENAI_BACKEND: "gpt-realtime-2",
     GEMINI_BACKEND: "gemini-3.1-flash-live-preview",
+    GLM_BACKEND: "glm-realtime-flash",
     HF_BACKEND: HF_DEFAULTS.model_name,
 }
 BACKEND_LABEL_BY_PROVIDER = {
     OPENAI_BACKEND: "OpenAI Realtime",
     GEMINI_BACKEND: "Gemini Live",
+    GLM_BACKEND: "GLM Realtime",
     HF_BACKEND: "Hugging Face",
 }
 DEFAULT_VOICE_BY_BACKEND = {
     OPENAI_BACKEND: OPENAI_DEFAULT_VOICE,
     GEMINI_BACKEND: "Kore",
+    GLM_BACKEND: "tongtong",
     HF_BACKEND: HF_DEFAULTS.voice,
 }
 
@@ -135,6 +152,12 @@ def _is_gemini_model_name(model_name: str | None) -> bool:
     """Return True when the provided model name targets Gemini."""
     candidate = (model_name or "").strip().lower()
     return candidate.startswith("gemini")
+
+
+def _is_glm_model_name(model_name: str | None) -> bool:
+    """Return True when the provided model name targets GLM."""
+    candidate = (model_name or "").strip().lower()
+    return candidate.startswith("glm")
 
 
 def _normalize_backend_provider(
@@ -148,6 +171,8 @@ def _normalize_backend_provider(
     if candidate:
         expected = ", ".join(sorted(DEFAULT_MODEL_NAME_BY_BACKEND))
         raise ValueError(f"Invalid BACKEND_PROVIDER={backend_provider!r}. Expected one of: {expected}.")
+    if _is_gemini_model_name(model_name):
+        return GEMINI_BACKEND
     return GEMINI_BACKEND if _is_gemini_model_name(model_name) else DEFAULT_BACKEND_PROVIDER
 
 
@@ -164,7 +189,11 @@ def _resolve_model_name(
     if candidate:
         if normalized_backend == GEMINI_BACKEND and _is_gemini_model_name(candidate):
             return candidate
-        if normalized_backend != GEMINI_BACKEND and not _is_gemini_model_name(candidate):
+        if normalized_backend == GLM_BACKEND and _is_glm_model_name(candidate):
+            return candidate
+        if normalized_backend == OPENAI_BACKEND and not _is_gemini_model_name(candidate) and not _is_glm_model_name(
+            candidate
+        ):
             return candidate
         logger.warning(
             "MODEL_NAME=%r does not match BACKEND_PROVIDER=%r, using default %r",
@@ -350,6 +379,7 @@ class Config:
     # Required (one of these depending on BACKEND_PROVIDER)
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")  # The key is downloaded in console.py if needed
     GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    ZAI_API_KEY = os.getenv(ZAI_API_KEY_ENV) or os.getenv(LEGACY_ZHIPU_API_KEY_ENV)
 
     # Optional
     BACKEND_PROVIDER = _normalize_backend_provider(
@@ -455,6 +485,7 @@ def refresh_runtime_config_from_env() -> None:
     """Refresh mutable runtime config fields from the current environment."""
     config.OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
     config.GEMINI_API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    config.ZAI_API_KEY = os.getenv(ZAI_API_KEY_ENV) or os.getenv(LEGACY_ZHIPU_API_KEY_ENV)
     config.BACKEND_PROVIDER = _normalize_backend_provider(
         os.getenv("BACKEND_PROVIDER"),
         os.getenv("MODEL_NAME"),
@@ -495,6 +526,8 @@ def get_available_voices_for_backend(backend: str | None = None) -> list[str]:
     normalized_backend = get_backend_choice() if backend is None else _normalize_backend_provider(backend)
     if normalized_backend == GEMINI_BACKEND:
         return list(GEMINI_AVAILABLE_VOICES)
+    if normalized_backend == GLM_BACKEND:
+        return list(GLM_AVAILABLE_VOICES)
     if normalized_backend == HF_BACKEND:
         return list(HF_AVAILABLE_VOICES)
     return list(AVAILABLE_VOICES)
